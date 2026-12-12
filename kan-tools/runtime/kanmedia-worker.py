@@ -86,7 +86,7 @@ def status(state: str, percent: float, message: str, current: str = "", index: i
         "eta": eta,
         "stage": stage,
         "updatedAt": time.time(),
-        "workerVersion": "1.8.6",
+        "workerVersion": "1.8.7",
         "workerPid": os.getpid(),
         "childPid": child_pid,
     }
@@ -356,21 +356,16 @@ def download_one(url: str, kind: str, fmt: str, quality: str,
                  index: int, total: int, base: float, slice_pct: float,
                  all_playlist: bool = False) -> str:
     title = f"Link {index}"
-    info = None
-    if not all_playlist:
-        status("running", base, f"Đang đọc thông tin link {index}/{total}…", "", index, total)
-        info = yt_info(url)
-        title = str(info.get("title") or f"Media {index}")
-    else:
-        status("running", base, f"Đang chuẩn bị playlist {index}/{total}…", "", index, total)
-    status("running", base, f"Đang tải “{title}” — 0%", title, index, total)
+    # Let the actual download resolve formats once; no separate metadata request.
+    status("running", base, f"Đang chuẩn bị link {index}/{total}…", title, index, total, stage="prepare")
     if all_playlist:
         tmpl = str(DOWNLOADS / "%(playlist_title)s" / "%(playlist_index)03d - %(title).180B [%(id)s].%(ext)s")
     else:
         tmpl = str(DOWNLOADS / "%(title).180B [%(id)s].%(ext)s")
     args = [
         sys.executable, "-m", "yt_dlp",
-        "--js-runtimes", "node", "--newline", "--progress", "--no-overwrites",
+        "--js-runtimes", f"node:{NODE}", "--socket-timeout", "15", "--retries", "2",
+        "--extractor-retries", "1", "--fragment-retries", "2", "--newline", "--progress", "--no-overwrites",
         "--embed-metadata", "--ffmpeg-location", str(BIN), "-o", tmpl,
         "--progress-template", "download:KM_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
         "--print", "before_dl:KM_ITEM:%(playlist_index)s/%(playlist_count)s:%(title)s",
@@ -393,21 +388,11 @@ def download_one(url: str, kind: str, fmt: str, quality: str,
             args += ["--audio-quality", qmap.get(quality, "160K")]
         # FLAC/WAV không tạo thêm chất lượng từ nguồn nén; luôn dùng nguồn tốt nhất.
     else:
-        if all_playlist:
-            cap = {"high": 1080, "medium": 720, "low": 480}.get(quality)
-            if cap:
-                selector = f"bestvideo[height<={cap}]+bestaudio/best[height<={cap}]"
-                args += ["-f", selector]
-        else:
-            h = resolve_height((info or {}).get("formats") or [], quality)
-            if h:
-                selector = (
-                    f"bestvideo[height={h}]+bestaudio/"
-                    f"best[height={h}]/"
-                    f"bestvideo[height<={h}]+bestaudio/"
-                    f"best[height<={h}]"
-                )
-                args += ["-f", selector]
+        # A quality preset is a maximum height, with a lower-quality fallback.
+        cap = {"high": 1080, "medium": 720, "low": 480}.get(quality)
+        if cap:
+            selector = f"bestvideo[height<={cap}]+bestaudio/best[height<={cap}]"
+            args += ["-f", selector]
         if fmt == "mkv":
             args += ["--merge-output-format", "mkv"]
         elif fmt == "webm":
@@ -488,10 +473,7 @@ def download_one(url: str, kind: str, fmt: str, quality: str,
     status("running", base + slice_pct * 0.995, f"Đang hoàn tất file “{shown}”", shown,
            playlist_state["item"] or index, playlist_state["count"] or total)
     path = Path(output_file["path"]) if output_file["path"] else None
-    if not path or not path.exists():
-        candidates = sorted((p for p in DOWNLOADS.rglob("*") if p.is_file()),
-                            key=lambda p: p.stat().st_mtime, reverse=True)
-        path = candidates[0] if candidates else None
+    # Never report or rename an unrelated file from a previous download.
     if path and path.exists():
         if not all_playlist:
             path = rename_from_metadata(path)
@@ -762,15 +744,32 @@ def main():
         if not urls:
             raise RuntimeError("Không có link để tải.")
         last = ""
+        failures = []
         slice_pct = 98.0 / len(urls)
         for i, url in enumerate(urls):
             check_cancel()
-            last = download_one(
-                str(url), str(p.get("kind") or "audio"), str(p.get("format") or "mp3"),
-                str(p.get("quality") or "high"), i + 1, len(urls),
-                1 + slice_pct * i, slice_pct, bool(p.get("allPlaylist"))
-            )
-        status("done", 100, "Hoàn tất.", total=len(urls), output=last)
+            try:
+                output = download_one(
+                    str(url), str(p.get("kind") or "audio"), str(p.get("format") or "mp3"),
+                    str(p.get("quality") or "high"), i + 1, len(urls),
+                    1 + slice_pct * i, slice_pct, bool(p.get("allPlaylist"))
+                )
+                if output:
+                    last = output
+            except Exception as exc:
+                detail = str(exc).strip() or type(exc).__name__
+                failures.append(f"Link {i + 1}: {detail[-500:]}")
+                log(f"DOWNLOAD FAILED link {i + 1}: {url} | {detail}")
+                status("running", 1 + slice_pct * (i + 1), f"Link {i + 1} lỗi; tiếp tục danh sách…",
+                       index=i + 1, total=len(urls), stage="prepare")
+        check_cancel()
+        if failures:
+            count = len(urls) - len(failures)
+            message = f"Xử lý xong {count}/{len(urls)} link; {len(failures)} link lỗi."
+            status("done" if count else "error", 100, message, total=len(urls),
+                   output=last, error=" | ".join(failures))
+        else:
+            status("done", 100, "Hoàn tất.", total=len(urls), output=last)
     elif mode == "convert":
         ids = list(p.get("uploadIds") or [])
         if not ids:

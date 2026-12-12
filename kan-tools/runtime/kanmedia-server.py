@@ -847,7 +847,7 @@ def health() -> dict:
     ready = bool(yt_ok and node_ok and ff_ok and worker_ok)
     return {
         "ok": True,
-        "version": "KanMedia Agent 1.8.6",
+        "version": "KanMedia Agent 1.8.7",
         "mediaReady": ready,
         "ytDlp": "installed" if yt_ok else "",
         "ffmpeg": str(FFMPEG) if ff_ok else "",
@@ -1279,9 +1279,16 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             self._error("Endpoint không tồn tại.", 404)
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            if path != "/media/probe":
+                raise
+            log("MEDIA PROBE: client closed connection before response completed")
         except Exception as exc:
             log("POST ERROR " + traceback.format_exc())
-            self._error(exc, 500)
+            if path == "/media/probe" and isinstance(exc, subprocess.TimeoutExpired):
+                self._error("Quá thời gian đọc thông tin video. Hãy thử lại từng link.", 504)
+            else:
+                self._error(exc, 500)
 
     def _handle_upload(self):
         n = self._content_length()

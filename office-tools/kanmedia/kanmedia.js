@@ -81,7 +81,7 @@ async function kmApi(path,opt){
       r=await fetch(KANMEDIA_AGENT+path,{method:opt.method||'GET',headers:headers,body:body,cache:'no-store',signal:ctl.signal,targetAddressSpace:'loopback'});
     }catch(e){
       if(e&&e.name==='AbortError')throw new Error('KanMedia phản hồi quá chậm. Hãy kiểm tra KanBan Tools.');
-      throw new Error('Không kết nối được KanMedia trên máy. Hãy chạy lại KanTool.bat rồi bấm Kiểm tra lại.');
+      throw new Error('Không gửi được yêu cầu tới KanMedia. Kiểm tra kết nối; nếu Agent không chạy, mở KanTool-Setup.exe.');
     }
     if(!r.ok){let m='Lỗi '+r.status;try{const j=await r.json();m=j.error||m;}catch(e){}throw new Error(m);}
     return opt.raw?r:await r.json();
@@ -98,7 +98,7 @@ async function checkKanMediaAgent(){
       const pathEl=kmHost&&kmHost.querySelector('#kmDownloadPath');if(pathEl)pathEl.textContent=s.downloads;
       const convertPath=kmHost&&kmHost.querySelector('#kmConvertPath');if(convertPath)convertPath.textContent=s.downloads;
     }
-  }catch(e){p.classList.remove('ready');p.classList.add('warn');p.querySelector('span').textContent='Chưa cài KanBan Tools';}
+  }catch(e){p.classList.remove('ready');p.classList.add('warn');p.querySelector('span').textContent='Không kiểm tra được Agent';}
 }
 async function resumeActiveJob(){
   if(kmState.jobId)return;
@@ -114,7 +114,7 @@ async function resumeActiveJob(){
 }
 async function updateKanTools(){
   try{await kmApi('/system/update',{method:'POST',json:{scope:'all'},timeout:3500});notice('Đã mở cập nhật KanBan Tools.','ok');}
-  catch(e){notice('KanBan Tools chưa chạy. Chuột phải CÔNG CỤ để tải KanTool.bat.','warn');}
+  catch(e){notice('Không mở được cập nhật tự động. Chuột phải CÔNG CỤ để tải KanTool-Setup.exe.','warn');}
 }
 function notice(msg,type){
   const n=kmHost&&kmHost.querySelector('#kmInlineNotice');if(!n)return;n.hidden=false;n.textContent=msg;n.dataset.type=type||'info';
@@ -185,7 +185,7 @@ function startPolling(id,reconnected){
       if(j.speed)parts.push(j.speed);
       if(j.eta&&j.eta!=='NA')parts.push('còn khoảng '+j.eta);
       let mainText=j.message||'Đang xử lý';
-      if(j.state==='done')mainText='Hoàn tất';
+      if(j.state==='done')mainText=j.message||'Hoàn tất';
       else if(j.state==='cancelled')mainText='Đã hủy';
       else if(j.state==='error')mainText='Có lỗi';
       else if(j.stage==='download')mainText=(j.index&&j.total)?'Đang tải bài '+j.index+'/'+j.total:'Đang tải';
@@ -197,7 +197,7 @@ function startPolling(id,reconnected){
       if(['done','error','cancelled'].includes(j.state)){
         clearInterval(kmState.poll);kmState.poll=null;kmState.jobId=null;setBusy(false);
         if(kmState.tab==='edit')kmState.editUploadId=null;
-        if(j.state==='done')notice(j.output?'Đã lưu: '+j.output:'Đã hoàn tất.','ok');
+        if(j.state==='done')notice(j.error?(j.message+' — '+j.error):(j.output?'Đã lưu: '+j.output:'Đã hoàn tất.'),j.error?'warn':'ok');
         else if(j.state==='cancelled')notice('Đã hủy tác vụ.','warn');
         else notice(j.error||'Tác vụ không hoàn tất.','warn');
       }
@@ -261,16 +261,15 @@ function renderDownload(h){
     '<div class="km-kind-row"><div class="km-format-wrap"><button class="km-kind" data-kind="audio" type="button">♪ Audio</button>'+formatMenu('audio')+'</div>',
     '<div class="km-format-wrap"><button class="km-kind" data-kind="video" type="button">▶ Video</button>'+formatMenu('video')+'</div></div>',
     '<div class="km-section-title">Chất lượng</div>',qualityButtons(),
-    '<div class="km-hint" id="kmProbeHint">MP3 và MP4 được ưu tiên mặc định. KanMedia tự chọn chất lượng gần nhất phù hợp cho từng link.</div>',
+    '<div class="km-hint" id="kmProbeHint">Không đọc trước danh sách. Chất lượng được chọn khi tải từng link; link lỗi không làm dừng cả danh sách khi Agent đã cập nhật.</div>',
     '<div class="km-download-folder"><span class="km-folder-label">Thư mục lưu</span><div class="km-folder-box"><span id="kmDownloadPath">'+esc(kmState.downloadDir||'Desktop\\KanDownload')+'</span><button class="office-btn" id="kmChooseFolder" type="button">Đổi thư mục</button></div></div>',
     '<div class="km-row km-actions"><button class="office-btn" id="kmOpenFolder" type="button">Mở thư mục</button><button class="office-btn primary km-run" id="kmDownload" type="button">Tải xuống</button></div></div>',
     progressCard(),'</div>'
   ].join('');
   const ta=h.querySelector('#kmUrls');ta.value=kmState.urlText||'';
-  let timer=null;
-  function sync(){kmState.urlText=ta.value;kmState.urls=parseUrls(ta.value);h.querySelector('#kmUrlCount').textContent=kmState.urls.length?kmState.urls.length+' link hợp lệ':'Chưa có link';clearTimeout(timer);if(kmState.urls.length)timer=setTimeout(probeDownload,700);}
+  function sync(){kmState.urlText=ta.value;kmState.urls=parseUrls(ta.value);kmState.probe=null;h.querySelector('#kmUrlCount').textContent=kmState.urls.length?kmState.urls.length+' link hợp lệ':'Chưa có link';syncQualityUi(h);}
   ta.addEventListener('input',sync);sync();
-  const playlistBox=h.querySelector('#kmAllPlaylist');playlistBox.checked=!!kmState.allPlaylist;playlistBox.addEventListener('change',function(){kmState.allPlaylist=playlistBox.checked;kmState.probe=null;if(kmState.urls.length)probeDownload();});
+  const playlistBox=h.querySelector('#kmAllPlaylist');playlistBox.checked=!!kmState.allPlaylist;playlistBox.addEventListener('change',function(){kmState.allPlaylist=playlistBox.checked;kmState.probe=null;});
   h.querySelector('#kmClearUrls').addEventListener('click',function(){ta.value='';kmState.probe=null;sync();});
   h.querySelectorAll('[data-kind]').forEach(function(b){b.addEventListener('click',function(){kmState.kind=b.dataset.kind;kmState.format=kmState.kind==='audio'?'mp3':'mp4';refreshDownloadSelection(h);});});
   h.querySelectorAll('[data-format]').forEach(function(b){b.addEventListener('click',function(e){e.stopPropagation();kmState.format=b.dataset.format;kmState.kind=b.closest('.km-format-wrap').querySelector('[data-kind]').dataset.kind;refreshDownloadSelection(h);});});
@@ -295,29 +294,24 @@ function refreshDownloadSelection(h){
   syncQualityUi(h);
   h.querySelectorAll('[data-quality]').forEach(function(b){b.classList.toggle('active',b.dataset.quality===kmState.quality);});
 }
-async function probeDownload(){
-  if(kmState.tab!=='download'||!kmState.urls.length)return;
-  const hint=kmHost&&kmHost.querySelector('#kmProbeHint');if(hint)hint.textContent='Đang đọc chất lượng khả dụng…';
-  try{
-    kmState.probe=await kmApi('/media/probe',{method:'POST',json:{urls:kmState.urls.slice(0,20),allPlaylist:!!kmState.allPlaylist},timeout:90000});
-    const max=Number(kmState.probe.maxHeight)||0;
-    const current=kmHost&&kmHost.querySelector('#kmTabHost');if(current)syncQualityUi(current);
-    if(kmState.allPlaylist&&kmState.probe.playlistCount){
-      const names=(kmState.probe.playlistTitles||[]).filter(Boolean).slice(0,2).join(' · ');
-      if(hint)hint.textContent='Đã nhận playlist'+(names?' “'+names+'”':'')+': '+kmState.probe.playlistCount+' bài. Bài đã tải trước đó sẽ tự được bỏ qua.';
-    }else if(hint)hint.textContent=max?'Nguồn video cao nhất: '+max+'p':'Đã đọc xong thông tin nguồn.';
-  }catch(e){kmState.probe=null;if(hint)hint.textContent='Chưa đọc được trước chất lượng. Bạn vẫn có thể tải; KanMedia sẽ tự chọn khi bắt đầu.';}
-}
 async function startDownload(){
   if(!kmState.urls.length)return notice('Bạn hãy dán ít nhất một link hợp lệ.','warn');
   if(!kmState.allPlaylist&&kmState.urls.some(isPurePlaylistUrl))return notice('Link playlist thuần không có bài cụ thể. Hãy tick “Tải toàn bộ playlist” hoặc dán link của một bài trong playlist.','warn');
-  const pc=Number(kmState.probe&&kmState.probe.playlistCount)||0;
-  if(kmState.allPlaylist&&pc>=200&&!window.confirm('Playlist có '+pc+' bài. Bạn có muốn tải toàn bộ không?'))return;
+  if(kmState.jobId)return notice('KanMedia đang có tác vụ. Hãy hoàn tất hoặc hủy trước.','warn');
+  if(kmState.allPlaylist&&!window.confirm('Bạn có muốn tải toàn bộ playlist? Playlist có thể chứa nhiều bài.'))return;
   setProgress(1,'Đang chuẩn bị…','');setBusy(true);
   try{
-    const r=await kmApi('/media/download',{method:'POST',json:{urls:kmState.urls,kind:kmState.kind,format:kmState.format,quality:kmState.quality,allPlaylist:!!kmState.allPlaylist},timeout:5000});
+    const health=await kmApi('/health',{timeout:5000});
+    if(!health.mediaReady)throw new Error((health.errors||[]).join('; ')||'Agent chưa đủ thành phần.');
+    const active=await kmApi('/jobs/active',{timeout:5000});
+    if(active&&active.job&&active.job.jobId){startPolling(active.job.jobId,true);return notice('Đã nối lại tác vụ đang chạy trên máy.','ok');}
+    const r=await kmApi('/media/download',{method:'POST',json:{urls:kmState.urls,kind:kmState.kind,format:kmState.format,quality:kmState.quality,allPlaylist:!!kmState.allPlaylist},timeout:15000});
     startPolling(r.jobId);
-  }catch(e){setBusy(false);setProgress(0,'KanMedia chưa kết nối.','');notice(e.message,'warn');}
+  }catch(e){
+    // A timed-out start may already have created a job. Do not retry blindly.
+    try{const a=await kmApi('/jobs/active',{timeout:5000});if(a&&a.job&&a.job.jobId){startPolling(a.job.jobId,true);return notice('Đã nối lại tác vụ trên máy.','ok');}}catch(_){}
+    setBusy(false);setProgress(0,'Không khởi tạo được tác vụ.','');notice(e.message,'warn');
+  }
 }
 function renderConvert(h){
   h.innerHTML=[

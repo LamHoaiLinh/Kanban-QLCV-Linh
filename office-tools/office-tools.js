@@ -8,7 +8,7 @@ import {analyzeWorkbookForAI,createIntegrityTracker} from './excel-ai-analysis.m
 import {renderPdfSigningTool} from './pdf-signing.js?v=1.5.1';
 import {openWorksheetEditor,isWorksheetEditorOpen,closeWorksheetEditor} from './worksheet-editor.js?v=1.2.0';
 import {extractVbaProject,vbaRawByteLength} from './vba-extractor.mjs?v=2.0.0';
-import {renderKanMediaTool} from './kanmedia/kanmedia.js?v=1.5.3';
+import {renderKanMediaTool} from './kanmedia/kanmedia.js?v=1.5.4';
 import {renderKanRecorderTool} from './kanrecorder/kanrecorder.js?v=1.2.0';
 import {renderPhotoStudioTool} from './photo-studio.js?v=5.0.1';
 import {renderGoogleSheetExporter} from './google-sheet-export.js?v=1.0.1';
