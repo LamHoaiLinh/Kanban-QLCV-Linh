@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "kanToolVersion": "2.9.7",
+  "kanToolVersion": "2.9.8",
   "installerVersion": "2.5.1",
   "pythonFallback": {
     "version": "3.13.16",
